@@ -25,6 +25,15 @@ export default function App() {
 
   useEffect(() => { bootstrap() }, [])
 
+  // 托盘菜单里也能开关桌面歌词，这里监听主进程的回推，保证播放栏按钮与托盘状态一致
+  useEffect(() => {
+    const off = window.yun.onLyricToggled?.((on) => {
+      usePlayer.setState({ showDesktopLyric: on })
+      setLyricOn(on)
+    })
+    return () => { off?.() }
+  }, [])
+
   const toggleDesktopLyric = async () => {
     const player = usePlayer.getState()
     await player.toggleDesktopLyric()

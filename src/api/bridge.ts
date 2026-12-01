@@ -29,7 +29,10 @@ declare global {
       lyricHide(): Promise<boolean>
       lyricToggle(): Promise<boolean>
       lyricSetIgnoreMouse(v: boolean): Promise<boolean>
+      lyricMove(x: number, y: number): Promise<boolean>
+      lyricGetBounds(): Promise<{ x: number; y: number; width: number; height: number } | null>
       onLyricUpdate(cb: (d: any) => void): () => void
+      onLyricToggled(cb: (v: boolean) => void): () => void
       winMinimize(): Promise<void>
       winMaximize(): Promise<boolean>
       winClose(): Promise<void>

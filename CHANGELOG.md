@@ -2,6 +2,60 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)：修复 bug 升 PATCH，新增功能升 MINOR，重大变更升 MAJOR。
 
+## [2.1.0] - 2026-12-01
+
+桌面歌词窗口支持拖动，位置与尺寸会记住。
+
+### 为什么之前拖不动
+
+旧实现给歌词窗口设了 `setIgnoreMouseEvents(true, { forward: true })`，
+想靠 `forward` 在鼠标悬停时检测并临时解锁。但 **`forward` 选项在 Linux 上根本不生效**
+（electron/electron#16777，2019 年提出、至今 open）。
+
+实测验证：给窗口注入鼠标移动，页面里 `mousemove` 命中数为 **0**。
+也就是说窗口压根收不到指针事件，所谓「悬停解锁」的路径从一开始就不存在。
+
+### 参考了同类开源项目
+
+- **MoeKoeMusic** 的修复（PR #735，已合并）：在 Linux 上直接跳过发送「忽略鼠标事件」，
+  让窗口始终可交互。他们原本也踩了同一个 `forward` 失效的坑。
+- **SPlayer** 的做法：窗口不穿透，拖动用 `pointerdown/pointermove` + IPC 设置窗口位置，
+  而不是依赖 `-webkit-app-region: drag`。好处是可以做屏幕边界约束和位置持久化。
+
+本项目两种都取了：**不穿透 + 手动 pointer 拖动 + 位置持久化**。
+
+### 改动
+
+**主进程 `createLyricWindow`**
+- `focusable: false` → `true`（部分 WM 下不可聚焦的窗口收不到指针事件）
+- `setIgnoreMouseEvents(false)`，不再依赖失效的 `forward`
+- `resizable: true` → `false`：整块窗口都是拖动热区，边缘 resize 区会抢走 `pointerdown`。
+  实测这个问题很直观——拖一下窗口，高度自己从 160 涨到了 265
+- `show()` → `showInactive()`，避免点歌词时把键盘焦点从主窗口抢走
+- 位置/尺寸落盘到 `userData/lyric-window.json`，并做「是否还落在某块屏幕上」校验，
+  拔掉副屏后不会跑到看不见的地方
+
+**新增 IPC**
+- `lyric:move(x, y)`：设置窗口位置，夹紧到所有屏幕组成的虚拟桌面内
+- `lyric:getBounds()`：拖拽开始时取基准位置
+- `lyric:setIgnoreMouse` 保留但改为空操作（兼容旧调用，避免报 "No handler registered"）
+
+**渲染层 `DesktopLyric.tsx`**
+- `pointerdown` 记录屏幕坐标与窗口基准位，`pointermove` 按差值算出新位置
+- 用 `screenX/screenY` 而不是 `clientX/clientY`：窗口自己在移动，
+  用相对坐标会形成正反馈抖动
+
+**同时修掉的旧问题**
+- 托盘菜单的「桌面歌词」改为 checkbox，并回推 `lyric:toggled` 给主窗口，
+  解决「托盘开了但播放栏显示关着」的状态不同步
+
+### 验证
+
+- 真实 Electron 透明窗口注入拖动：窗口 `(250,250)` → `(442,358)`，
+  位移 `+192/+108` 与注入量完全一致，尺寸保持 `900x160` 不变
+- 拖动前先确认 `XQueryPointer` 命中的正是歌词窗口的 XID，排除打错目标的假阳性
+- `typecheck` 0 错误；`npm test` 109/109
+
 ## [2.0.4] - 2026-11-27
 
 修复桌面歌词窗口「背景是一整块纯色矩形，盖住壁纸」。

@@ -676,7 +676,15 @@ body.desktop-lyric-body::before {
   gap: var(--sp-1);
   text-align: center;
   padding: var(--sp-3) var(--sp-6);
-  -webkit-app-region: drag;
+  /* 不用 -webkit-app-region: drag（原因见 DesktopLyric.tsx 注释），
+     拖动由 JS 的 pointer 事件 + IPC setPosition 完成。
+     这里只负责给个手型光标，并阻止文本被选中。 */
+  cursor: grab;
+  user-select: none;
+}
+
+.desktop-lyric.is-dragging {
+  cursor: grabbing;
 }
 
 .dl-current {

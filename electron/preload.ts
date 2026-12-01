@@ -32,10 +32,19 @@ const api = {
   lyricHide: () => ipcRenderer.invoke('lyric:hide'),
   lyricToggle: () => ipcRenderer.invoke('lyric:toggle'),
   lyricSetIgnoreMouse: (v) => ipcRenderer.invoke('lyric:setIgnoreMouse', v),
+  // 桌面歌词拖拽：move 用屏幕坐标设窗口位置，getBounds 取当前基准位置
+  lyricMove: (x, y) => ipcRenderer.invoke('lyric:move', x, y),
+  lyricGetBounds: () => ipcRenderer.invoke('lyric:getBounds'),
   onLyricUpdate: (cb) => {
     const h = (_e, data) => cb(data)
     ipcRenderer.on('lyric:update', h)
     return () => ipcRenderer.removeListener('lyric:update', h)
+  },
+  // 托盘菜单里的开关与主窗口状态同步用
+  onLyricToggled: (cb) => {
+    const h = (_e, v) => cb(v)
+    ipcRenderer.on('lyric:toggled', h)
+    return () => ipcRenderer.removeListener('lyric:toggled', h)
   },
 
   // 自动更新

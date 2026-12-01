@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, safeStorage } from 'electron'
+import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, safeStorage, screen } from 'electron'
 import path from 'node:path'
 import http from 'node:http'
 import net from 'node:net'
@@ -632,7 +632,7 @@ function setupIPC() {
   ipcMain.handle('lyric:show', (_e, text) => {
     if (!lyricWindow) createLyricWindow()
     if (lyricWindow) {
-      lyricWindow.show()
+      lyricWindow.showInactive()
       lyricWindow.webContents.send('lyric:update', text)
     }
     return true
@@ -645,11 +645,37 @@ function setupIPC() {
   ipcMain.handle('lyric:toggle', () => {
     if (lyricWindow && lyricWindow.isVisible()) { lyricWindow.hide(); return false }
     if (!lyricWindow) createLyricWindow()
-    lyricWindow.show(); return true
+    lyricWindow.showInactive(); return true
   })
   ipcMain.handle('lyric:setIgnoreMouse', (_e, ignore) => {
-    if (lyricWindow) lyricWindow.setIgnoreMouseEvents(!!ignore, { forward: true })
+    // 刻意不生效：桌面歌词需要始终可交互才能拖动。
+    // 保留这个通道是为了兼容旧渲染层调用，避免它们报「No handler registered」。
     return true
+  })
+
+  // 拖拽移动：渲染层监听 pointermove 后调用，坐标由渲染层按屏幕坐标算好。
+  // 之所以不用 -webkit-app-region: drag，是因为它和 setIgnoreMouseEvents /
+  // transparent 窗口在部分 Linux WM 下组合表现不稳定，而且无法做边界约束与位置持久化。
+  ipcMain.handle('lyric:move', (_e, x, y) => {
+    if (!lyricWindow || lyricWindow.isDestroyed()) return false
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false
+    const b = lyricWindow.getBounds()
+    // 夹到所有屏幕组成的虚拟桌面内，避免窗口被拖到屏幕外再也抓不回来
+    const displays = screen.getAllDisplays()
+    const minX = Math.min(...displays.map((d) => d.workArea.x))
+    const minY = Math.min(...displays.map((d) => d.workArea.y))
+    const maxX = Math.max(...displays.map((d) => d.workArea.x + d.workArea.width))
+    const maxY = Math.max(...displays.map((d) => d.workArea.y + d.workArea.height))
+    const nx = Math.round(Math.max(minX - b.width + 120, Math.min(maxX - 120, x)))
+    const ny = Math.round(Math.max(minY, Math.min(maxY - 40, y)))
+    lyricWindow.setPosition(nx, ny)
+    return true
+  })
+
+  // 渲染层拖拽开始时查询当前窗口位置，作为位移基准
+  ipcMain.handle('lyric:getBounds', () => {
+    if (!lyricWindow || lyricWindow.isDestroyed()) return null
+    return lyricWindow.getBounds()
   })
 
   // --- 窗口控制 ---
@@ -743,25 +769,89 @@ function createMainWindow() {
   })
 }
 
+/**
+ * 桌面歌词窗口的位置/尺寸持久化。
+ *
+ * 参考同类项目的做法（SPlayer、MoeKoeMusic）：位置存到磁盘，下次打开还原，
+ * 并在恢复时做一次「是否还落在某块屏幕上」的校验，避免拔掉副屏后窗口跑到看不见的地方。
+ */
+const LYRIC_STATE_FILE = path.join(userDataDir, 'lyric-window.json')
+
+interface LyricWinState { x?: number; y?: number; width?: number; height?: number }
+
+function loadLyricWinState(): LyricWinState {
+  try {
+    const raw = fs.readFileSync(LYRIC_STATE_FILE, 'utf8')
+    const j = JSON.parse(raw) as LyricWinState
+    return j && typeof j === 'object' ? j : {}
+  } catch {
+    return {}
+  }
+}
+
+function saveLyricWinState(s: LyricWinState) {
+  try {
+    fs.writeFileSync(LYRIC_STATE_FILE, JSON.stringify(s), { mode: 0o600 })
+  } catch (e) {
+    console.warn('[lyric] 保存窗口位置失败', e.message)
+  }
+}
+
+/** 判断给定矩形是否与任一屏幕的工作区有足够重叠（否则视为越界） */
+function isRectOnSomeDisplay(x: number, y: number, w: number, h: number): boolean {
+  return screen.getAllDisplays().some((d) => {
+    const a = d.workArea
+    const ix = Math.max(0, Math.min(x + w, a.x + a.width) - Math.max(x, a.x))
+    const iy = Math.max(0, Math.min(y + h, a.y + a.height) - Math.max(y, a.y))
+    // 至少要露出 120x60 的一块，用户才抓得到
+    return ix >= 120 && iy >= 60
+  })
+}
+
 function createLyricWindow() {
+  const saved = loadLyricWinState()
+  const width = Math.max(320, saved.width || 900)
+  const height = Math.max(100, saved.height || 160)
+
+  // 位置合法就还原，否则居中
+  const canRestore =
+    Number.isFinite(saved.x) && Number.isFinite(saved.y) &&
+    isRectOnSomeDisplay(saved.x as number, saved.y as number, width, height)
+
   lyricWindow = new BrowserWindow({
-    width: 900,
-    height: 160,
+    width,
+    height,
+    ...(canRestore ? { x: Math.round(saved.x as number), y: Math.round(saved.y as number) } : { center: true }),
     frame: false,
     transparent: true,
-    resizable: true,
+    // 关闭边缘拖拽改尺寸：桌面歌词的整块区域都是拖动热区，
+    // 边缘 resize 区会抢走 pointerdown，导致「拖一下窗口高度自己变了」。
+    // 需要改尺寸时用 pinch/系统快捷键的场景极少，优先保证拖动手感。
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
     alwaysOnTop: true,
     skipTaskbar: true,
     hasShadow: false,
-    focusable: false,
+    // 必须可聚焦，否则部分 WM 下无法接收指针事件（拖拽会失效）。
+    // 代价是点歌词会把焦点抢走，所以显示时用 showInactive()，并且不激活到任务栏。
+    focusable: true,
     show: false,
+    backgroundColor: '#00000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
     },
   })
-  lyricWindow.setIgnoreMouseEvents(true, { forward: true })
+
+  // 不穿透：桌面歌词需要能被拖动、能响应hover。
+  // 注意 Linux 上 setIgnoreMouseEvents 的 forward 选项是失效的（electron#16777），
+  // 因此这里不采用「穿透 + forward 检测hover」的方案，而是让窗口一直可交互，
+  // 交互元素用 -webkit-app-region: no-drag 排除，其余区域整体作为拖拽区。
+  lyricWindow.setIgnoreMouseEvents(false)
   lyricWindow.setAlwaysOnTop(true, 'screen-saver')
 
   if (isDev) {
@@ -769,7 +859,24 @@ function createLyricWindow() {
   } else {
     lyricWindow.loadFile(path.join(__dirname, '../dist/index.html'), { hash: '/desktop-lyric' })
   }
-  lyricWindow.on('closed', () => { lyricWindow = null })
+
+  // 位置/尺寸变化后落盘（防抖，避免拖动过程中疯狂写文件）
+  let saveTimer: NodeJS.Timeout | null = null
+  const persist = () => {
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => {
+      if (!lyricWindow || lyricWindow.isDestroyed()) return
+      const b = lyricWindow.getBounds()
+      saveLyricWinState({ x: b.x, y: b.y, width: b.width, height: b.height })
+    }, 400)
+  }
+  lyricWindow.on('move', persist)
+  lyricWindow.on('resize', persist)
+
+  lyricWindow.on('closed', () => {
+    if (saveTimer) clearTimeout(saveTimer)
+    lyricWindow = null
+  })
 }
 
 function createTray() {
@@ -781,7 +888,17 @@ function createTray() {
     tray.setToolTip('云娘音乐')
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: '显示主窗口', click: () => mainWindow?.show() },
-      { label: '桌面歌词', click: () => { if (!lyricWindow) createLyricWindow(); lyricWindow.show() } },
+      { label: '桌面歌词', type: 'checkbox', checked: false, click: (item) => {
+        // 用 checkbox 让托盘里能直观看到开关状态；点击后与主窗口的 store 状态对齐，
+        // 避免「托盘开了、播放栏显示关着」这种不同步（旧版就有这个问题）。
+        if (item.checked) {
+          if (!lyricWindow) createLyricWindow()
+          lyricWindow?.showInactive()
+        } else {
+          lyricWindow?.hide()
+        }
+        mainWindow?.webContents.send('lyric:toggled', !!item.checked)
+      } },
       { type: 'separator' },
       { label: '退出', click: () => app.quit() },
     ]))
