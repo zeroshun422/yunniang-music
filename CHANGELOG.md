@@ -2,6 +2,36 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)：修复 bug 升 PATCH，新增功能升 MINOR，重大变更升 MAJOR。
 
+## [2.3.1] - 2026-12-27
+
+修复全屏播放页的音质菜单显示成「不透明暗灰块」的问题，改为透明液态玻璃。
+
+### 三处叠加原因
+
+1. **`compat.css:37` 自引用循环**：`--glass-pop: var(--glass-pop)` 覆盖了
+   `tokens.css:150` 的正确定义，形成变量依赖环 → 该变量失效，全应用浮层底色受影响。
+   删除此行即恢复。
+2. **全屏页套用了主窗口配色**：`now-playing.css` 里 `.np .u-menu` 直接用了
+   `var(--label)` / `var(--glass-pop)`。浅色主题下菜单文字变暗灰、
+   深色主题下底色偏不透明，于是看起来是一块挡住歌词的灰板。
+3. **`.u-quality__item` 被源序覆盖**：与 `.u-menu__item` 同为单类选择器，
+   后者的 `height:32px` / `padding:0 var(--sp-2)` 压掉了音质项的双行布局。
+
+### 修法
+
+- 删除 `compat.css:37` 的自引用行
+- `.u-quality__item` 改为组合选择器 `.u-menu__item.u-quality__item` 提权
+- 全屏页菜单改为针对深色沉浸背景的液态玻璃：
+  `rgba(255,255,255,0.10)` + `blur(32px) saturate(1.9) brightness(1.12)` +
+  顶部棱边高光 + 底部焦散 + 白色文字，背后的歌词和封面取色都能透出来
+
+### 验证
+
+- 真实 Electron 窗口截图核对：歌词与进度条透过菜单可见，白字清晰，
+  6 档音质双行排布正常，底部显示「正在播放：超清母带 · 885.6 kbps」
+- computed style：`rgba(255,255,255,0.1)` / `blur(32px) saturate(1.9) brightness(1.12)`
+- `npm run typecheck` 通过（含 electron）；`npm test` 123/123
+
 ## [2.3.0] - 2026-12-27
 
 新增沉浸式全屏播放页（对照 [Coda](https://github.com/Wow-CaiCai/Coda)

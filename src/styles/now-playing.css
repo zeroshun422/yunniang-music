@@ -293,10 +293,39 @@
   background: rgba(255, 255, 255, 0.1);
 }
 .np .quality-pill:hover { background: rgba(255, 255, 255, 0.18); }
+/* 全屏播放页的音质菜单：针对深色沉浸背景的透明液态玻璃。
+   之前此处直接套了主窗口的 var(--label) / var(--glass-pop)，
+   浅色主题下文字变暗灰、底色偏不透明，看起来是一块挡住歌词的灰板。
+   现在用高透明白玻璃 + 强 saturate 模糊 + 顶部棱边高光 + 底部焦散，
+   让背后的歌词和封面取色真正透出来。 */
 .np .u-menu {
-  color: var(--label);
-  background: var(--glass-pop);
+  color: #fff;
+  background: rgba(255, 255, 255, 0.10);
+  -webkit-backdrop-filter: blur(32px) saturate(1.9) brightness(1.12);
+  backdrop-filter: blur(32px) saturate(1.9) brightness(1.12);
+  border: 0.5px solid rgba(255, 255, 255, 0.28);
+  border-radius: var(--r-lg);
+  corner-shape: var(--corner-shape);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 48px rgba(0, 0, 0, 0.42);
 }
+.np .u-menu__head,
+.np .u-quality__desc,
+.np .u-quality__foot,
+.np .u-menu__foot {
+  color: rgba(255, 255, 255, 0.56);
+}
+.np .u-menu__item,
+.np .u-quality__label { color: rgba(255, 255, 255, 0.88); }
+.np .u-menu__item:hover { background: rgba(255, 255, 255, 0.14); }
+.np .u-menu__item.is-active,
+.np .u-quality__item.is-active .u-quality__label { color: #fff; }
+.np .u-menu__item .u-menu__check,
+.np .u-menu__item.is-active .u-menu__check { color: #fff; }
+.np .u-quality__foot { border-top-color: rgba(255, 255, 255, 0.14); }
+.np .u-menu__sep { background: rgba(255, 255, 255, 0.16); }
 .np__loading { font-size: 12px; color: rgba(255, 255, 255, 0.55); }
 
 /* ---------- 播放控制 ---------- */

@@ -931,7 +931,9 @@
   to { opacity: 1; transform: none; }
 }
 
-.u-quality__item {
+/* 组合选择器提权：与 .u-menu__item 同为单类时，后者的 height:32px /
+   padding:0 var(--sp-2) 会靠源码顺序覆盖这里，导致两行文字挤在一起 */
+.u-menu__item.u-quality__item {
   height: auto;
   min-height: 44px;
   padding: var(--sp-2);

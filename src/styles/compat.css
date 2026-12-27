@@ -34,7 +34,6 @@
   --glass-1: var(--glass-chrome);
   --glass-2: var(--glass-card);
   --glass-3: var(--glass-pop);
-  --glass-pop: var(--glass-pop);
   --glass-bar: var(--glass-chrome);
   --glass-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.35);
 
