@@ -136,6 +136,11 @@ export const useAuth = create<AuthState>((set, get) => ({
         }
         set({ cookie })
         await get().refreshUser()
+        // 凭据已落盘不代表登录态已确认；若 refreshUser 没拿到 profile，
+        // 不能让登录页一直停在「登录成功，正在进入…」。
+        if (!get().user) {
+          return { ok: false, code: 803, message: '凭据已保存，但登录态暂时无法确认，请点击刷新重试' }
+        }
         return { ok: true, code: 803 }
       }
       return { ok: false, code: r.code, message: r.message }

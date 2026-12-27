@@ -45,7 +45,12 @@ export function LoginPage() {
         } else if (r.code === 802) {
           setQrState('scanned'); setQrMsg('已扫码，请在手机上确认登录')
         } else if (r.code === 803) {
-          expired = true; stopPoll(); setQrState('success'); setQrMsg('登录成功，正在进入…')
+          expired = true; stopPoll()
+          if (r.ok) {
+            setQrState('success'); setQrMsg('登录成功，正在进入…')
+          } else {
+            setQrState('expired'); setQrMsg(r.message || '登录态同步失败，请点击刷新重试')
+          }
         }
       }, 2500)
     } catch (e: any) {

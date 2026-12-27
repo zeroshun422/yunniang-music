@@ -182,6 +182,35 @@ describe('classifyLoginStatus — 三态判定（防误删凭据）', () => {
   })
 })
 
+describe('扫码登录脏 cookie 清洗（回归：提示「登录成功，正在进入…」却永远卡住）', () => {
+  test('内嵌 API body.cookie 的真实混合串清洗后只剩合法 cookie 键', () => {
+    // 复现 2026-12-27 事故里落盘的实际形态：多条 Set-Cookie 直接 join(';')，
+    // 属性与键值交织且大量重复。原样当 Cookie 头发出去时 /login/status
+    // 返回 200 但无 profile，登录页就永远停在「登录成功，正在进入…」。
+    const dirty = [
+      'MUSIC_A_T=a1; Max-Age=1296000; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/',
+      'NMTID=anon; Max-Age=315; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/',
+      'MUSIC_U=real_token; Max-Age=1296000; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/',
+      'MUSIC_R_T=r1; Max-Age=1296000; Path=/',
+      'MUSIC_A_T=a2; Max-Age=1296000; Path=/',
+      'MUSIC_R_U=ru1; Max-Age=1296000; Path=/',
+      'MUSIC_SNS=sns1; Max-Age=1296000; Path=/',
+      '__csrf=csrf1; Max-Age=1296000; Path=/',
+      'MUSIC_A_T=a3; Max-Age=1296000; Path=/',
+    ].join('; ')
+
+    const clean = mergeCookie('', [dirty])
+    const keys = clean.split('; ').map((kv) => kv.split('=')[0])
+    assert.deepEqual(keys, ['MUSIC_A_T', 'NMTID', 'MUSIC_U', 'MUSIC_R_T', 'MUSIC_R_U', 'MUSIC_SNS', '__csrf'])
+    assert.equal(getCookieValue(clean, 'MUSIC_U'), 'real_token')
+    assert.equal(getCookieValue(clean, 'MUSIC_A_T'), 'a3') // 重复键取最新
+    for (const attr of ['Max-Age', 'Expires', 'Path', 'HttpOnly']) {
+      assert.equal(getCookieValue(clean, attr), '', `属性 ${attr} 不得混入 Cookie 头`)
+    }
+    assert.equal(hasLoginCredential(clean), true)
+  })
+})
+
 describe('classifyLoginStatus — 安全属性：绝不因异常响应删凭据', () => {
   /**
    * 这是本次事故的核心不变量：

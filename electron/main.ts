@@ -176,16 +176,21 @@ async function secureDecrypt(payload: Buffer): Promise<string> {
 
 async function saveCookie(cookieStr: string): Promise<boolean> {
   try {
+    // 落盘前必须先清洗：内嵌 API 的 body.cookie 是 Set-Cookie 混合串，
+    // 带着 Max-Age / Expires / Path 等属性。若原样存入，下次请求直接把它当
+    // Cookie 头发给网易云，/login/status 会返回 200 但无 profile，
+    // 表现就是「扫码提示登录成功、却永远卡在登录页」。
+    const clean = mergeCookie('', [cookieStr])
     let payload: Buffer
 
     if (await safeStorageReady()) {
       // 首选：系统密钥环
-      payload = Buffer.concat([COOKIE_MAGIC_SAFE, await secureEncrypt(cookieStr)])
+      payload = Buffer.concat([COOKIE_MAGIC_SAFE, await secureEncrypt(clean)])
     } else {
       // 回退：机器派生 AES-256-GCM
       const iv = crypto.randomBytes(12)
       const cipher = crypto.createCipheriv('aes-256-gcm', deriveLegacyKey(), iv)
-      const enc = Buffer.concat([cipher.update(cookieStr, 'utf8'), cipher.final()])
+      const enc = Buffer.concat([cipher.update(clean, 'utf8'), cipher.final()])
       const tag = cipher.getAuthTag()
       payload = Buffer.concat([COOKIE_MAGIC_LEGACY, iv, tag, enc])
     }
@@ -205,6 +210,7 @@ async function loadCookie(): Promise<string> {
     if (raw.length < 5) return ''
 
     const magic = raw.subarray(0, 4)
+    let plain = ''
 
     // 新格式：safeStorage
     if (magic.equals(COOKIE_MAGIC_SAFE)) {
@@ -213,26 +219,28 @@ async function loadCookie(): Promise<string> {
         console.warn('[cookie] 凭据由系统密钥环加密，但当前环境不可用，无法解密')
         return ''
       }
-      return await secureDecrypt(body)
-    }
-
-    // 旧格式：机器派生密钥（向后兼容）
-    if (magic.equals(COOKIE_MAGIC_LEGACY)) {
+      plain = await secureDecrypt(body)
+    } else if (magic.equals(COOKIE_MAGIC_LEGACY)) {
+      // 旧格式：机器派生密钥（向后兼容）
       const iv = raw.subarray(4, 16)
       const tag = raw.subarray(16, 32)
       const enc = raw.subarray(32)
       const d = crypto.createDecipheriv('aes-256-gcm', deriveLegacyKey(), iv)
       d.setAuthTag(tag)
-      return Buffer.concat([d.update(enc), d.final()]).toString('utf8')
+      plain = Buffer.concat([d.update(enc), d.final()]).toString('utf8')
+    } else {
+      // 无文件头的历史数据：按旧方案尝试（兼容更早版本）
+      const iv = raw.subarray(0, 12)
+      const tag = raw.subarray(12, 28)
+      const enc = raw.subarray(28)
+      const d = crypto.createDecipheriv('aes-256-gcm', deriveLegacyKey(), iv)
+      d.setAuthTag(tag)
+      plain = Buffer.concat([d.update(enc), d.final()]).toString('utf8')
     }
 
-    // 无文件头的历史数据：按旧方案尝试（兼容更早版本）
-    const iv = raw.subarray(0, 12)
-    const tag = raw.subarray(12, 28)
-    const enc = raw.subarray(28)
-    const d = crypto.createDecipheriv('aes-256-gcm', deriveLegacyKey(), iv)
-    d.setAuthTag(tag)
-    return Buffer.concat([d.update(enc), d.final()]).toString('utf8')
+    // 读回时再清洗一次：旧版本可能已经把带 Set-Cookie 属性的脏串落盘了，
+    // 这里清洗能自动修复既有用户，不需要重新扫码登录。
+    return plain ? mergeCookie('', [plain]) : ''
   } catch (e) {
     console.error('[cookie] load failed', e)
     return ''

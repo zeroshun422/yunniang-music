@@ -2,6 +2,55 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)：修复 bug 升 PATCH，新增功能升 MINOR，重大变更升 MAJOR。
 
+## [2.1.1] - 2026-12-27
+
+修复扫码登录提示「登录成功，正在进入…」但永远卡在登录页。
+
+### 现象
+
+手机扫码并确认后，二维码下方显示「登录成功，正在进入…」，
+但页面一直不跳转，反复扫码也一样。
+
+### 根因：落盘的 cookie 带着 Set-Cookie 属性
+
+内嵌 NeteaseCloudMusicApi 的 `login_qr_check.js` 把多条 `Set-Cookie` 头
+直接 `join(';')` 放进 `body.cookie`，形态是：
+
+```
+MUSIC_U=xxx; Max-Age=1296000; Expires=...; Path=/; __csrf=yyy; Max-Age=...
+```
+
+`auth:saveCookie` 原样加密落盘，而 `ncm:request` 的 `loadCookie()` 读出后
+**直接当作 Cookie 请求头发出去**，混入了 `Max-Age` / `Expires` / `Path` 等属性。
+
+实测对照（同一份凭据、同一个 `/login/status`）：
+
+| cookie 形态 | 长度 | 结果 |
+|---|---|---|
+| 落盘原样（含属性） | 4054 字节 | `dataCode:200, hasProfile:false` → 判未登录 |
+| 用 `mergeCookie` 清洗后 | 1168 字节 | `dataCode:200, hasProfile:true`（昵称正常返回） |
+
+于是 `refreshUser()` 拿不到 profile、`user` 仍为 null，
+`App.tsx` 的 `if (!user) return <LoginPage />` 继续显示登录页，
+而 `Login.tsx` 已经把文案改成了「登录成功，正在进入…」——卡死。
+
+### 修法
+
+- `saveCookie` 落盘前用 `mergeCookie('', [cookieStr])` 清洗，只保留合法键值
+- `loadCookie` 读回时再清洗一次：**自动修复已经落盘脏 cookie 的老用户**，
+  不需要重新扫码、也不需要手动删凭据文件
+- `loginByQrPoll` 若 `refreshUser()` 没拿到 profile，不再谎报成功，
+  改为提示「凭据已保存，但登录态暂时无法确认，请点击刷新重试」；
+  `Login.tsx` 据此判断是否显示「登录成功，正在进入…」
+
+### 验证
+
+- 用本机已落盘的脏 cookie 重启修复后的应用：不再出现登录页，
+  日志出现 `[OK] /login/status`、`[OK] /likelist?uid=8262356131`、
+  `[OK] /personalized/newsong`、`[OK] /recommend/resource`，主窗口正常打开
+- 新增回归测试覆盖真实脏串形态（110/110 通过）
+- `typecheck` 0 错误
+
 ## [2.1.0] - 2026-12-01
 
 桌面歌词窗口支持拖动，位置与尺寸会记住。
