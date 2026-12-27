@@ -14,12 +14,14 @@ fs.rmSync(outdir, { recursive: true, force: true })
 
 // 编译测试入口。bundle: true 会把被测源码（含 @/ 别名）一起打进来，
 // 这样测试导入的是真实实现，而不是复制品。
+// 自动发现 tests/*.test.ts，新增测试文件不必改 runner（参考 Coda 测试纪律）
+const testEntries = fs.readdirSync(path.join(root, 'tests'))
+  .filter((f) => f.endsWith('.test.ts'))
+  .sort()
+  .map((f) => path.join(root, 'tests', f))
+
 await build({
-  entryPoints: [
-    path.join(root, 'tests/quality.test.ts'),
-    path.join(root, 'tests/player.test.ts'),
-    path.join(root, 'tests/auth.test.ts'),
-  ],
+  entryPoints: testEntries,
   bundle: true,
   platform: 'node',
   format: 'esm',
@@ -40,8 +42,8 @@ fs.writeFileSync(path.join(outdir, 'package.json'), JSON.stringify({ type: 'modu
 // 测试文件 import 的是 '../electron/quality.js'，
 // 编译后目录结构变为 dist-test/tests/*.js 与 dist-test/electron/*.js，相对路径仍然成立
 // outbase 使产物直接落在 outdir 根目录
-const testFiles = ['quality.test.js', 'player.test.js', 'auth.test.js']
-  .map((f) => path.join(outdir, f))
+const testFiles = testEntries
+  .map((f) => path.join(outdir, path.basename(f).replace(/\.ts$/, '.js')))
   .filter((f) => fs.existsSync(f))
 
 if (!testFiles.length) {

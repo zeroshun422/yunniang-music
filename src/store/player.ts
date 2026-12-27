@@ -246,13 +246,15 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   },
 
   setQuality: (q) => {
+    if (get().quality === q) return
     localStorage.setItem('yun-quality', q)
     set({ quality: q })
-    // 立即用新音质重载当前歌曲（保持播放进度）
+    // 立即用新音质重载当前歌曲（保持播放进度与暂停态）
     const s = get().queue[get().currentIndex]
-    if (s && audioEl && !audioEl.paused) {
-      const t = audioEl.currentTime
-      loadAndPlay(s, set, get, t)
+    if (s && audioEl && audioEl.src) {
+      const t = Number.isFinite(audioEl.currentTime) ? audioEl.currentTime : 0
+      const wasPlaying = !audioEl.paused
+      loadAndPlay(s, set, get, t, wasPlaying, false)
     }
   },
 
@@ -360,12 +362,14 @@ async function loadAndPlay(
   song: Song,
   set: (p: Partial<PlayerState>) => void,
   get: () => PlayerState,
-  startAt = 0
+  startAt = 0,
+  autoplay = true,
+  recordHistory = true
 ) {
   const { quality } = get()
   const mySeq = ++playSeq
-  // 记录到播放历史（随机模式下「上一首」依赖它）
-  playHistory.push(get().currentIndex)
+  // 记录到播放历史（随机模式下「上一首」依赖它）；切音质重载不算一次切歌
+  if (recordHistory) playHistory.push(get().currentIndex)
   set({ loading: true, loadError: null, currentTime: startAt, actualBr: 0, actualQuality: '', qualityNotice: null })
 
   try {
@@ -395,9 +399,22 @@ async function loadAndPlay(
     const src = `${cfg.proxyBase}/audio?id=${song.id}&level=${quality}`
 
     const audio = get()._audio || audioEl!
+    // 真正把 startAt 落到 audio 元素上：src 刚设时 readyState 多为 0，
+    // 直接赋 currentTime 会被浏览器丢弃，必须等 loadedmetadata 拿到 duration 后再 seek。
+    const applySeek = () => {
+      audio.removeEventListener('loadedmetadata', applySeek)
+      if (mySeq !== playSeq) return
+      if (startAt > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
+        const clamped = Math.min(startAt, Math.max(0, audio.duration - 0.1))
+        try { audio.currentTime = clamped } catch { /* ignore */ }
+      }
+    }
+    audio.addEventListener('loadedmetadata', applySeek)
     audio.src = src
     audio.currentTime = 0
     audio.volume = get().muted ? 0 : get().volume
+    // 命中缓存或同源快速加载时 loadedmetadata 可能已同步触发
+    if (audio.readyState >= 1) applySeek()
 
     if (mySeq !== playSeq) return
 
@@ -413,36 +430,35 @@ async function loadAndPlay(
       loading: false,
     })
 
-    await audio.play().catch((e: any) => {
-      const msg = String(e?.message || e || '')
-      // 切歌时旧请求被新请求打断属于正常现象，不应提示为错误
-      const isInterrupted =
-        /interrupted by a new load request/i.test(msg) ||
-        /The play\(\) request was interrupted/i.test(msg) ||
-        e?.name === 'AbortError'
-      // 已经被更新的播放请求取代，静默忽略
-      if (isInterrupted || mySeq !== playSeq) return
+    if (autoplay) {
+      await audio.play().catch((e: any) => {
+        const msg = String(e?.message || e || '')
+        // 切歌时旧请求被新请求打断属于正常现象，不应提示为错误
+        const isInterrupted =
+          /interrupted by a new load request/i.test(msg) ||
+          /The play\(\) request was interrupted/i.test(msg) ||
+          e?.name === 'AbortError'
+        // 已经被更新的播放请求取代，静默忽略
+        if (isInterrupted || mySeq !== playSeq) return
 
-      set({
-        playing: false,
-        loadError:
-          e?.name === 'NotAllowedError'
-            ? '播放需要用户交互，请点击播放按钮重试'
-            : '播放失败：' + (msg || '未知错误'),
+        set({
+          playing: false,
+          loadError:
+            e?.name === 'NotAllowedError'
+              ? '播放需要用户交互，请点击播放按钮重试'
+              : '播放失败：' + (msg || '未知错误'),
+        })
       })
-    })
+    } else {
+      audio.pause()
+      set({ playing: false })
+    }
 
-    // 播放启动后异步校准一次真实码率（此时代理已解析出最终可用的音质）
-    ncm
-      .probeAudio(song.id, quality)
-      .then((p2) => {
-        if (mySeq !== playSeq) return
-        if (p2 && p2.code === 200 && p2.br > 0) {
-          set({ actualBr: p2.br, actualQuality: p2.actualLevel || get().actualQuality })
-        }
-      })
-      .catch(() => {})
+    // 上面的 await 之后必须复检，否则旧歌的桌面歌词会覆盖新歌
+    if (mySeq !== playSeq) return
 
+    // 注意：不再做第二次 probeAudio —— 第一次 probe 已返回 actualLevel / br / type，
+    // 同一接口同一参数不会变化，重复探测只会把风控触发概率翻倍。
     if (get().showDesktopLyric) {
       window.yun.lyricUpdate({ current: '♪ ' + song.name, trans: '', next: '' })
     }

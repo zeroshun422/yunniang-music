@@ -274,6 +274,9 @@
 @property --tx-glass-card   { syntax: '<color>'; inherits: true; initial-value: rgba(255,255,255,0.62); }
 @property --tx-glass-pop    { syntax: '<color>'; inherits: true; initial-value: rgba(250,250,252,0.82); }
 @property --tx-separator { syntax: '<color>'; inherits: true; initial-value: rgba(60,60,67,0.13); }
+/* 封面取色：注册为 <color> 后才能平滑过渡 */
+@property --cover-primary   { syntax: '<color>'; inherits: true; initial-value: rgba(236,65,65,0.10); }
+@property --cover-secondary { syntax: '<color>'; inherits: true; initial-value: rgba(120,96,240,0.09); }
 
 /* 只过渡**玻璃层**与分隔线。画布底色与文字色都不参与：
    ------------------------------------------------------------------
@@ -286,14 +289,22 @@
    结论：画布与文字必须**同帧瞬切**（保住 19:1 的高对比），
    只让玻璃面板与分隔线做渐变 —— 大面积的玻璃在流动，
    观感上依然是"主题在过渡"，但任何时刻文字都清晰。 */
+html {
+  transition-property: --cover-primary, --cover-secondary;
+  transition-duration: 600ms;
+  transition-timing-function: var(--ease-out);
+}
+
 html[data-theme-animating] {
-  transition-property: --tx-glass-chrome, --tx-glass-card, --tx-glass-pop, --tx-separator;
-  transition-duration: var(--dur-slow);
+  transition-property: --tx-glass-chrome, --tx-glass-card, --tx-glass-pop, --tx-separator,
+                       --cover-primary, --cover-secondary;
+  transition-duration: var(--dur-slow), var(--dur-slow), var(--dur-slow), var(--dur-slow),
+                       600ms, 600ms;
   transition-timing-function: var(--ease-in-out);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-theme-animating] { transition-duration: 0.01ms; }
+  html, html[data-theme-animating] { transition-duration: 0.01ms; }
 }
 
 /* =========================================================================
@@ -325,9 +336,11 @@ body::before {
   inset: 0;
   z-index: -1;
   pointer-events: none;
+  /* 前两团由当前歌曲封面取色驱动（见 src/utils/cover-palette.ts），
+     第三团保留固定环境光；--aurora-base 不透明，保证任何封面下文字对比度安全。 */
   background:
-    radial-gradient(ellipse 60% 50% at 8% 2%, var(--aurora-1), transparent 62%),
-    radial-gradient(ellipse 54% 54% at 94% 8%, var(--aurora-2), transparent 64%),
+    radial-gradient(ellipse 60% 50% at 8% 2%, var(--cover-primary, var(--aurora-1)), transparent 62%),
+    radial-gradient(ellipse 54% 54% at 94% 8%, var(--cover-secondary, var(--aurora-2)), transparent 64%),
     radial-gradient(ellipse 64% 46% at 82% 94%, var(--aurora-3), transparent 66%),
     var(--aurora-base);
 }

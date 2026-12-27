@@ -337,7 +337,7 @@ release/latest-linux.yml              # 自动更新元数据，必须随 Releas
 
 ```bash
 # 用 mock 数据对 13 个路由逐个截图，输出到 /tmp/ui-shots
-npx electron scripts/visual-test.js
+npm run smoke
 ```
 
 ---
@@ -431,7 +431,7 @@ npm run dev
 提交前请确保：
 
 ```bash
-npx tsc --noEmit     # 零类型错误
+npm run typecheck     # 零类型错误
 npm run build        # 构建通过
 ```
 

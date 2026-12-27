@@ -8,6 +8,8 @@ import { TitleBar } from '@/components/TitleBar'
 import { SongContextMenu } from '@/components/SongContextMenu'
 import { useUi } from '@/store/ui'
 import { LoginPage } from '@/pages/Login'
+import { songCoverUrl } from '@/api/ncm'
+import { loadCoverPalette } from '@/utils/cover-palette'
 
 /**
  * 应用骨架（iOS 26 风格）
@@ -25,11 +27,44 @@ export default function App() {
 
   useEffect(() => { bootstrap() }, [])
 
+  // 当前歌曲封面取色 → 驱动 body::before 环境光（参考 Coda ArtworkPalette）
+  // 用 store 订阅而非 usePlayer() 解构，避免 timeupdate 触发任何 React 重渲染
+  useEffect(() => {
+    let alive = true
+    const apply = () => {
+      const st = usePlayer.getState()
+      const song = st.queue[st.currentIndex]
+      void loadCoverPalette(songCoverUrl(song, 300)).then((p) => {
+        if (!alive || !p) return
+        const root = document.documentElement
+        root.style.setProperty('--cover-primary', p.primary)
+        root.style.setProperty('--cover-secondary', p.secondary)
+      })
+    }
+    apply()
+    const unsub = usePlayer.subscribe((s, prev) => {
+      if (s.queue !== prev.queue || s.currentIndex !== prev.currentIndex) apply()
+    })
+    return () => { alive = false; unsub() }
+  }, [])
+
   // 托盘菜单里也能开关桌面歌词，这里监听主进程的回推，保证播放栏按钮与托盘状态一致
   useEffect(() => {
     const off = window.yun.onLyricToggled?.((on) => {
       usePlayer.setState({ showDesktopLyric: on })
       setLyricOn(on)
+    })
+    return () => { off?.() }
+  }, [])
+
+  // 全局媒体键（MediaPlayPause / MediaNextTrack / MediaPreviousTrack / MediaStop）
+  useEffect(() => {
+    const off = window.yun.onPlayerCommand?.((action) => {
+      const p = usePlayer.getState()
+      if (action === 'toggle') void p.toggle()
+      else if (action === 'next') void p.next(true)
+      else if (action === 'prev') void p.prev()
+      else if (action === 'pause' && p.playing) void p.toggle()
     })
     return () => { off?.() }
   }, [])

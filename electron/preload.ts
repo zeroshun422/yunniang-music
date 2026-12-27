@@ -25,6 +25,8 @@ const api = {
     return () => ipcRenderer.removeListener('audio:downloadProgress', h)
   },
   openDownloadDir: () => ipcRenderer.invoke('audio:openDownloadDir'),
+  cacheStats: () => ipcRenderer.invoke('cache:stats'),
+  cacheClear: () => ipcRenderer.invoke('cache:clear'),
 
   // 桌面歌词
   lyricShow: (text) => ipcRenderer.invoke('lyric:show', text),
@@ -58,6 +60,13 @@ const api = {
     const h = (_e, data) => cb(data)
     ipcRenderer.on('update:status', h)
     return () => ipcRenderer.removeListener('update:status', h)
+  },
+
+  // 全局媒体键：主进程把动作统一转发给主窗口
+  onPlayerCommand: (cb) => {
+    const h = (_e, action) => cb(action)
+    ipcRenderer.on('player:command', h)
+    return () => ipcRenderer.removeListener('player:command', h)
   },
 
   // 窗口

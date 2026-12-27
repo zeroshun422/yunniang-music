@@ -1,7 +1,8 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, safeStorage, screen } from 'electron'
+import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, safeStorage, screen, globalShortcut } from 'electron'
 import path from 'node:path'
 import http from 'node:http'
 import net from 'node:net'
+import { Readable } from 'node:stream'
 import fs from 'node:fs'
 import crypto from 'node:crypto'
 // 音质解析逻辑抽到独立模块，便于单测（见 tests/quality.test.ts）
@@ -22,6 +23,7 @@ import {
 } from './quality'
 // Cookie 合并 / 校验逻辑抽到独立模块，便于单测（见 tests/auth.test.ts）
 import { mergeCookie, hasLoginCredential } from './cookie'
+import { AudioCache, parseRange } from './audio-cache'
 
 // ---------------------------------------------------------------------------
 // 云娘音乐 — Electron 主进程
@@ -100,6 +102,7 @@ let lyricWindow = null
 let tray = null
 let apiBaseUrl = ''
 let apiServer = null
+let audioCache: AudioCache | null = null
 
 // userData 路径：登录 Cookie、缓存、下载都放在这里
 const userDataDir = app.getPath('userData')
@@ -254,8 +257,8 @@ function clearCookie() {
 // ---------------------------------------------------------------------------
 // 内嵌 NeteaseCloudMusicApi
 // ---------------------------------------------------------------------------
-function findFreePort(start, end) {
-  return new Promise((resolve) => {
+function findFreePort(start: number, end: number): Promise<number> {
+  return new Promise<number>((resolve) => {
     let port = start
     const tryPort = () => {
       if (port > end) return resolve(0)
@@ -356,7 +359,7 @@ const inferRealLevel = qInferRealLevel
  * 获取歌曲播放地址。
  * 网易云对 /song/url/v1 有随机风控（返回 -460），实测概率约 40–60%，
  * 因此同一音质档位需要短间隔重试；全部档位都失败才判定失败。
- * 返回 { url, br, type, size, level, fee }
+ * 返回 { url, br, type, size, level, requestedLevel, error }
  */
 async function resolveSongUrl(songId, wantedLevel, cookie) {
   const chain = (QUALITY_CHAIN[wantedLevel] || QUALITY_CHAIN.exhigh) as any[]
@@ -410,11 +413,15 @@ async function resolveSongUrl(songId, wantedLevel, cookie) {
   }
 }
 
-function startAudioProxy() {
-  return new Promise(async (resolve) => {
+function startAudioProxy(): Promise<string> {
+  // 不要用 `new Promise(async (resolve) => ...)`：executor 内抛错不会 reject，
+  // 调用方的 await 会永久挂起。显式声明 Promise<string> 也修正了 port 被推断为 unknown。
+  return new Promise<string>((resolve, reject) => {
+    ;(async () => {
     const port = await findFreePort(PROXY_PORT_MIN, PROXY_PORT_MAX)
     if (!port) return resolve('')
 
+    audioCache = new AudioCache(cacheDir)
     const server = http.createServer(async (req, res) => {
       const u = new URL(req.url, 'http://127.0.0.1')
       res.setHeader('Access-Control-Allow-Origin', '*')
@@ -443,26 +450,98 @@ function startAudioProxy() {
           return res.end()
         }
 
+        const cacheKey = `${id}:${info.level || level}`
+        const baseHeaders: Record<string, string> = {
+          'x-audio-br': String(info.br || 0),
+          'x-audio-type': String(info.type || ''),
+          'x-audio-level': String(info.level || ''),
+          'accept-ranges': 'bytes',
+        }
+
+        // 1) 命中磁盘缓存：按 Range 流式返回，seek 不再回源
+        const cached = audioCache.getPath(cacheKey)
+        if (cached) {
+          const stat = fs.statSync(cached)
+          const range = parseRange(req.headers.range, stat.size)
+          const release = audioCache.lease(cacheKey)
+          res.on('close', release)
+          if (range) {
+            res.writeHead(206, {
+              ...baseHeaders,
+              'content-type': 'audio/mpeg',
+              'content-range': `bytes ${range.start}-${range.end}/${stat.size}`,
+              'content-length': String(range.end - range.start + 1),
+              'x-cache': 'HIT',
+            })
+            fs.createReadStream(cached, range).pipe(res)
+          } else {
+            res.writeHead(200, {
+              ...baseHeaders,
+              'content-type': 'audio/mpeg',
+              'content-length': String(stat.size),
+              'x-cache': 'HIT',
+            })
+            fs.createReadStream(cached).pipe(res)
+          }
+          return
+        }
+
+        // 2) 未命中：边播边缓存。回源不转发 Range，拉完整流并同时写 .part，
+        //    收完 rename 原子发布；这样全程不把整首歌读进主进程内存。
         try {
           const r = await fetch(info.url, {
             headers: {
               'Referer': 'https://music.163.com/',
               'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
-              ...(req.headers.range ? { Range: req.headers.range } : {}),
             },
           })
-          res.writeHead(r.status === 206 ? 206 : 200, {
-            'content-type': r.headers.get('content-type') || 'audio/mpeg',
-            'x-audio-br': String(info.br || 0),
-            'x-audio-type': String(info.type || ''),
-            'x-audio-level': String(info.level || ''),
-            'accept-ranges': 'bytes',
-            ...(r.headers.get('content-range') ? { 'content-range': r.headers.get('content-range') } : {}),
-            ...(r.headers.get('content-length') ? { 'content-length': r.headers.get('content-length') } : {}),
+          if (!r.ok || !r.body) {
+            res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' })
+            return res.end(JSON.stringify({ code: 502, msg: `upstream status ${r.status}` }))
+          }
+          const contentType = r.headers.get('content-type') || 'audio/mpeg'
+          const total = Number(r.headers.get('content-length')) || 0
+          const range = total ? parseRange(req.headers.range, total) : null
+          res.writeHead(range ? 206 : 200, {
+            ...baseHeaders,
+            'content-type': contentType,
+            ...(range ? {
+              'content-range': `bytes ${range.start}-${range.end}/${total}`,
+              'content-length': String(range.end - range.start + 1),
+            } : total ? { 'content-length': String(total) } : {}),
+            'x-cache': 'MISS',
           })
-          const buf = Buffer.from(await r.arrayBuffer())
-          res.end(buf)
+
+          const nodeStream = Readable.fromWeb(r.body as any)
+          const pending = audioCache.beginWrite(cacheKey)
+          if (pending) {
+            const writer = fs.createWriteStream(pending.partPath)
+            let written = 0
+            nodeStream.on('data', (chunk: Buffer) => { written += chunk.length })
+            nodeStream.pipe(writer)
+            writer.on('finish', () => audioCache.commit(cacheKey, written, contentType))
+            writer.on('error', () => audioCache.abort(cacheKey))
+            res.on('close', () => { if (!res.writableEnded) audioCache.abort(cacheKey) })
+          }
+          // 播放器只请求某一段时，从流中截取对应字节，避免整段灌给 audio 元素
+          if (range) {
+            let skipped = 0
+            let sent = 0
+            const span = range.end - range.start + 1
+            nodeStream.on('data', (chunk: Buffer) => {
+              if (skipped + chunk.length <= range.start) { skipped += chunk.length; return }
+              const from = Math.max(0, range.start - skipped)
+              const slice = chunk.subarray(from, Math.max(from, span - sent))
+              if (slice.length) { sent += slice.length; res.write(slice) }
+              skipped += chunk.length
+              if (sent >= span) nodeStream.unpipe(res)
+            })
+            nodeStream.on('end', () => res.end())
+          } else {
+            nodeStream.pipe(res)
+          }
         } catch (e) {
+          audioCache.abort(cacheKey)
           res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' })
           res.end(JSON.stringify({ code: 502, msg: 'proxy fetch failed: ' + e.message }))
         }
@@ -483,7 +562,6 @@ function startAudioProxy() {
           br: info.br || 0,
           type: info.type || null,
           size: info.size || 0,
-          fee: info.fee ?? null,
           error: info.error || null,
         }))
       }
@@ -496,6 +574,7 @@ function startAudioProxy() {
       console.log('[proxy] audio proxy at http://127.0.0.1:' + port)
       resolve(`http://127.0.0.1:${port}`)
     })
+    })().catch(reject)
   })
 }
 
@@ -509,28 +588,40 @@ async function downloadSong({ id, name, artist, level }, onProgress) {
   const info = await resolveSongUrl(id, level || 'lossless', await loadCookie())
   if (!info.url) throw new Error(info.error || '无法获取下载地址')
 
-  const safe = (s) => String(s || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 80)
-  const ext = (info.type || 'mp3').toLowerCase().includes('flac') ? 'flac' : (info.type || 'mp3').toLowerCase()
+  const safe = (s: string) => String(s || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 80)
+  // ext 来自服务端 info.type，必须清洗成纯字母数字，否则可构造路径穿越
+  const rawExt = String(info.type || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'mp3'
+  const ext = rawExt.includes('flac') ? 'flac' : rawExt
   const filename = `${safe(name)} - ${safe(artist)}.${ext}`
   const dest = path.join(downloadDir, filename)
+  const part = dest + '.part'
 
   const r = await fetch(info.url, {
     headers: { Referer: 'https://music.163.com/', 'User-Agent': 'Mozilla/5.0' },
   })
-  if (!r.ok) throw new Error('下载失败 HTTP ' + r.status)
+  if (!r.ok || !r.body) throw new Error('下载失败 HTTP ' + r.status)
 
+  // 流式落 .part，完成后做大小校验再原子 rename，避免整首歌驻留内存或留下半截文件
   const total = Number(r.headers.get('content-length') || 0)
-  const chunks = []
+  const nodeStream = Readable.fromWeb(r.body as any)
+  const writer = fs.createWriteStream(part)
   let received = 0
-  const reader = r.body.getReader()
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    chunks.push(Buffer.from(value))
-    received += value.length
-    if (onProgress && total) onProgress({ received, total, percent: Math.round(received / total * 100) })
+  await new Promise<void>((resolve, reject) => {
+    nodeStream.on('data', (chunk: Buffer) => {
+      received += chunk.length
+      if (onProgress && total) onProgress({ received, total, percent: Math.round(received / total * 100) })
+    })
+    nodeStream.on('error', reject)
+    writer.on('error', reject)
+    writer.on('finish', () => resolve())
+    nodeStream.pipe(writer)
+  })
+
+  if (received === 0 || (total > 0 && received !== total)) {
+    try { fs.unlinkSync(part) } catch { /* ignore */ }
+    throw new Error(`下载不完整：期望 ${total || '>0'} 字节，实际 ${received} 字节`)
   }
-  fs.writeFileSync(dest, Buffer.concat(chunks))
+  fs.renameSync(part, dest)
   return { path: dest, size: received, level: info.level, br: info.br, ext }
 }
 
@@ -635,6 +726,10 @@ function setupIPC() {
   })
 
   ipcMain.handle('audio:openDownloadDir', () => shell.openPath(downloadDir))
+
+  // --- 音频缓存统计与清理 ---
+  ipcMain.handle('cache:stats', () => audioCache ? audioCache.stats() : { count: 0, bytes: 0, limit: 0 })
+  ipcMain.handle('cache:clear', () => { audioCache?.clear(); return true })
 
   // --- 桌面歌词窗口 ---
   ipcMain.handle('lyric:show', (_e, text) => {
@@ -917,6 +1012,31 @@ function createTray() {
 }
 
 // ---------------------------------------------------------------------------
+// 全局媒体键（参考 Coda：动作枚举 → 绑定表 → 统一 dispatch）
+// ---------------------------------------------------------------------------
+const MEDIA_KEY_BINDINGS: Array<[string, 'toggle' | 'next' | 'prev' | 'pause']> = [
+  ['MediaPlayPause', 'toggle'],
+  ['MediaNextTrack', 'next'],
+  ['MediaPreviousTrack', 'prev'],
+  ['MediaStop', 'pause'],
+]
+
+function setupGlobalMediaKeys() {
+  if (process.platform !== 'linux' && process.platform !== 'win32') return
+  for (const [accelerator, action] of MEDIA_KEY_BINDINGS) {
+    try {
+      globalShortcut.register(accelerator, () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('player:command', action)
+        }
+      })
+    } catch (e: any) {
+      console.warn('[hotkey] 注册失败', accelerator, e?.message)
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 启动流程
 // ---------------------------------------------------------------------------
 app.on('second-instance', () => {
@@ -953,6 +1073,7 @@ app.whenReady().then(async () => {
   })
 
   createMainWindow()
+  setupGlobalMediaKeys()
   createTray()
 
   app.on('activate', () => {
@@ -965,5 +1086,6 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+  globalShortcut.unregisterAll()
   if (apiServer && apiServer.close) { try { apiServer.close() } catch (e) {} }
 })

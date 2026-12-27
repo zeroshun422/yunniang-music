@@ -2,6 +2,44 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)：修复 bug 升 PATCH，新增功能升 MINOR，重大变更升 MAJOR。
 
+## [2.2.0] - 2026-12-27
+
+对标 [Coda](https://github.com/Wow-CaiCai/Coda) 的一批架构与体验改进。
+
+### 修复
+
+- **切音质不再丢播放进度**：`startAt` 现在在 `loadedmetadata` 后真正 seek 到 `audio.currentTime`；暂停状态下切音质也会重载新源并保持暂停
+- **去掉每次播放的第二次音质探测**：第一次 `probeAudio` 已返回 `actualLevel`/`br`/`type`，重复探测只会把风控概率翻倍
+- **主进程纳入类型检查**：`npm run typecheck` 现在同时检查 `src` 与 `electron`，修掉 3 个既有类型错误（`findFreePort` / `startAudioProxy` 的 Promise 类型、`info.fee` 不存在）
+- **文档去掉 npx**：改用 `npm run typecheck` / `npm run smoke`（CI 的同步改动待具备 workflow 权限的 token 推送）
+- **下载文件名扩展名清洗**：`info.type` 来自服务端，此前未清洗可构造路径穿越
+
+### 新增
+
+- **封面取色驱动环境光**（参考 Coda `ArtworkPalette.swift`）：10×10 离屏 canvas + HSB 圆周加权均值求主色相，饱和度与亮度钳制，低 alpha 护栏保证文字对比度；换歌 600ms 平滑过渡。用 `usePlayer.subscribe` 实现，不触发 React 重渲染
+- **Linux 全局媒体键**：`MediaPlayPause` / `MediaNextTrack` / `MediaPreviousTrack` / `MediaStop`，按 Coda 的「动作枚举 → 统一 dispatch」结构转发给播放器；退出时注销
+- **音频代理改真流式 + 磁盘缓存启用**：
+  - 不再 `Buffer.from(await r.arrayBuffer())` 整首读进主进程内存，改为 `Readable.fromWeb().pipe(res)` 边下边播
+  - `cacheDir` 从死功能变为真实缓存：完整文件 `.part` 原子发布，命中后按 Range 流式返回（seek 不再回源），500MB LRU + `lease` 保护正在播放的文件
+  - 设置页显示缓存占用与「清理缓存」按钮
+- **统一音质名称与码率格式**（参考 Coda `unified-audio-quality.md`）：补齐 `jyeffect`/`sky` 中文名，码率最多一位小数、去末尾 `.0`，降级按实际档位显示
+
+### 工程
+
+- 测试运行器改为自动发现 `tests/*.test.ts`，新增 13 个用例（封面取色 5 + 音频缓存 8），总计 **123/123**
+- `Settings.tsx` 的 `usePlayer()` 整店订阅改为细粒度 selector
+
+### 验证
+
+- `npm run typecheck` 通过（含 electron）；`npm test` 123/123
+- 真实启动：已登录直接进入主界面，无热键注册失败
+- 音频代理实测：首次完整请求 `x-cache: MISS`，7,555,245 字节流式写入 `audio-cache/`；再次 `Range: bytes=1024-2047` 返回 `x-cache: HIT`、`206 Partial Content`
+
+### 未做（说明）
+
+- **MPRIS2 D-Bus 服务**：需要引入 D-Bus 依赖或手写协议栈，本版先用 `globalShortcut` 覆盖键盘媒体键，GNOME/KDE 媒体控制面板集成留待后续
+- Coda 的插件系统、Metal 全屏 shader、AutoMix：与云娘单音源 Linux 定位不符，明确不照搬
+
 ## [2.1.1] - 2026-12-27
 
 修复扫码登录提示「登录成功，正在进入…」但永远卡在登录页。

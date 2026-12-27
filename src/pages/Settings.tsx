@@ -10,11 +10,13 @@ import { useTheme, GLASS_ALPHA_MIN, GLASS_ALPHA_MAX } from '@/store/theme'
 
 export function SettingsPage() {
   const { user, logout } = useAuth()
-  const { quality, setQuality } = usePlayer()
+  const quality = usePlayer((st) => st.quality)
+  const setQuality = usePlayer((st) => st.setQuality)
   const [cfg, setCfg] = useState<{ downloadDir: string; cacheDir: string; version: string; proxyBase: string; apiBase: string } | null>(null)
   const [platform, setPlatform] = useState<any>(null)
   const [probe, setProbe] = useState<any>(null)
   const [probing, setProbing] = useState(false)
+  const [cacheStats, setCacheStats] = useState<{ count: number; bytes: number; limit: number } | null>(null)
 
   const glassAlpha = useTheme((s) => s.glassAlpha)
   const setGlassAlpha = useTheme((s) => s.setGlassAlpha)
@@ -33,6 +35,7 @@ export function SettingsPage() {
   useEffect(() => {
     window.yun.getConfig().then(setCfg).catch(() => {})
     window.yun.getPlatform().then(setPlatform).catch(() => {})
+    window.yun.cacheStats?.().then(setCacheStats).catch(() => {})
   }, [])
 
   const runProbe = async () => {
@@ -199,8 +202,26 @@ export function SettingsPage() {
             </div>
           </div>
           <div>
-            <div className="small muted" style={{ marginBottom: 5 }}>缓存目录</div>
-            <code style={{ fontSize: 12, color: 'var(--text-2)', userSelect: 'text' }}>{cfg?.cacheDir || '—'}</code>
+            <div className="small muted" style={{ marginBottom: 5 }}>缓存目录（边播边缓存，上限 500 MB）</div>
+            <div className="row" style={{ gap: 10 }}>
+              <code style={{ fontSize: 12, color: 'var(--text-2)', userSelect: 'text', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {cfg?.cacheDir || '—'}
+              </code>
+              {cacheStats && cacheStats.count > 0 && (
+                <span className="small muted" style={{ whiteSpace: 'nowrap' }}>
+                  {cacheStats.count} 首 · {(cacheStats.bytes / 1024 / 1024).toFixed(1)} MB
+                </span>
+              )}
+              <button
+                className="btn sm ghost"
+                onClick={async () => {
+                  await window.yun.cacheClear?.()
+                  setCacheStats(await window.yun.cacheStats?.())
+                }}
+              >
+                清理缓存
+              </button>
+            </div>
           </div>
         </div>
       </section>

@@ -134,6 +134,6 @@ const { user } = useAuth()
 - **不要修改** `src/api/`、`src/store/`、`src/components/` 下已有文件（由 Lead 负责），只在 `src/pages/` 下创建你负责的文件。
 
 ## 质量要求
-- 必须能通过 `npx tsc --noEmit`（无类型错误）。
+- 必须能通过 `npm run typecheck`（无类型错误）。
 - 必须处理 loading / error / empty 三态。
 - 中文文案，风格干净克制，对齐现有深色主题。

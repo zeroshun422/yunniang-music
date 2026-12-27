@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { QUALITIES } from '@/api/bridge'
+import { QUALITIES, formatBitrate, levelToLabel } from '@/api/bridge'
 import type { QualityLevel } from '@/types'
 import { usePlayer } from '@/store/player'
 import { IconChevronDown } from './Icons'
@@ -72,9 +72,9 @@ export function QualityMenu() {
             )
           })}
 
-          {actualBr > 0 && (
+          {formatBitrate(actualBr) && (
             <div className="u-quality__foot">
-              正在播放：{Math.round(actualBr / 1000)} kbps
+              正在播放：{actualQuality ? levelToLabel(actualQuality) + ' · ' : ''}{formatBitrate(actualBr)}
             </div>
           )}
         </div>
