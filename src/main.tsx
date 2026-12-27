@@ -25,6 +25,7 @@ import './styles/ui.css'
 // 兼容层：把 v1 页面仍在用的旧类名映射到新视觉。
 // 迁完一个页面就可以从 compat.css 删掉对应的一段。
 import './styles/compat.css'
+import './styles/now-playing.css'
 import { useTheme } from './store/theme'
 
 // 在任何组件渲染前应用主题，避免首帧闪烁

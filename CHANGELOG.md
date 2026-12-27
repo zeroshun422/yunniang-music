@@ -2,6 +2,32 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)：修复 bug 升 PATCH，新增功能升 MINOR，重大变更升 MAJOR。
 
+## [2.3.0] - 2026-12-27
+
+新增沉浸式全屏播放页（对照 [Coda](https://github.com/Wow-CaiCai/Coda)
+`NowPlayingView.swift` 的 `regularLayout`）。
+
+### 界面
+
+- 点击播放栏封面或歌名打开全屏播放页；Esc 收起，空格播放/暂停，左右方向键切歌
+- 左栏：大封面 + 歌名/歌手 + 收藏/队列
+- 右栏：居中滚动歌词（当前行放大加粗、翻译行、上下渐隐，无歌词显示「♪ 纯音乐，请欣赏」）
+  + 进度条 + 音质胶囊 + 播放控制 + 音量 + 底部工具（歌词/队列/收起）
+- 背景：封面大模糊 + 暗化遮罩 + v2.2.0 的封面取色变量，缓慢漂移动画；
+  `prefers-reduced-motion` 关闭动画；窄窗口自动退化为单栏
+
+### 工程
+
+- 新增 `src/pages/NowPlaying.tsx`、`src/styles/now-playing.css`
+- `src/store/ui.ts` 增加 `nowPlaying` 状态
+- 全屏页作为 `.app` 的同级 fixed 层渲染，不受主窗口任何包含块或主题过渡影响
+
+### 验证
+
+- 真实 Electron 窗口打开全屏页并截图核对：封面、歌名、49 行歌词、音质胶囊、
+  进度、控制、音量、工具条均正常渲染，背景随封面取色
+- `npm run typecheck` 通过（含 electron）；`npm test` 123/123
+
 ## [2.2.0] - 2026-12-27
 
 对标 [Coda](https://github.com/Wow-CaiCai/Coda) 的一批架构与体验改进。

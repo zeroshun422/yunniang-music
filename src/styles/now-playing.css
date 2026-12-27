@@ -1,0 +1,396 @@
+/* =========================================================================
+   沉浸式全屏播放页（对照 Coda NowPlayingView.swift 的 regularLayout）
+   独立深色沉浸层，不改主窗口的 body::before 主题过渡纪律。
+   ========================================================================= */
+
+.np {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  color: #fff;
+  background: #14120c;
+  overflow: hidden;
+  isolation: isolate;
+  animation: np-enter 260ms var(--ease-out);
+}
+
+.np[data-theme="dark"] { background: #0d0c0a; }
+
+@keyframes np-enter {
+  from { opacity: 0; transform: scale(1.015); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* 封面大模糊背景：比纯渐变更接近 Coda 的 NowPlayingFluidBackground，
+   但不用 Metal shader，避开 X11 透明窗口下 backdrop-filter 的黑块问题。 */
+.np__bg {
+  position: absolute;
+  inset: -18%;
+  z-index: -2;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  filter: blur(84px) saturate(1.35) brightness(0.68);
+  transform: scale(1.12);
+  animation: np-drift 28s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@keyframes np-drift {
+  0%   { transform: scale(1.12) translate(-1.5%, -1%); }
+  100% { transform: scale(1.20) translate(1.5%, 1.5%); }
+}
+
+/* 暗化遮罩 + v2.2.0 封面取色变量，保证任意封面下白字对比度 */
+.np__scrim {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 55% 45% at 12% 6%, var(--cover-primary, rgba(236, 65, 65, 0.14)), transparent 70%),
+    radial-gradient(ellipse 50% 45% at 92% 88%, var(--cover-secondary, rgba(120, 96, 240, 0.11)), transparent 70%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.22) 0%, rgba(0, 0, 0, 0.42) 55%, rgba(0, 0, 0, 0.68) 100%);
+}
+
+.np__handle {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 44px;
+  height: 5px;
+  border-radius: var(--r-pill);
+  border: none;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+  z-index: 2;
+  transition: background var(--dur-fast) ease;
+}
+.np__handle:hover { background: rgba(255, 255, 255, 0.9); }
+
+.np__grid {
+  position: relative;
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(24px, 4vw, 72px);
+  max-width: 1640px;
+  margin: 0 auto;
+  padding: 56px clamp(28px, 6vw, 96px) 28px;
+}
+
+/* ---------- 左栏：封面 + 曲目信息 ---------- */
+.np__left {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  gap: clamp(16px, 2.4vh, 32px);
+}
+
+.np__artwrap {
+  width: min(100%, 46vh, 560px);
+  aspect-ratio: 1;
+  flex-shrink: 0;
+  border-radius: var(--r-xl);
+  corner-shape: var(--corner-shape);
+  overflow: hidden;
+  box-shadow:
+    0 28px 70px rgba(0, 0, 0, 0.5),
+    0 2px 10px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.np__art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.np__art--empty {
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 64px;
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.np__meta {
+  width: min(100%, 46vh, 560px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.np__info { min-width: 0; }
+.np__title {
+  font-size: clamp(20px, 2vw, 27px);
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.np__artist {
+  margin-top: 5px;
+  font-size: clamp(14px, 1.3vw, 17px);
+  color: rgba(255, 255, 255, 0.62);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.np__meta-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+/* ---------- 右栏：歌词 + 控制 ---------- */
+.np__right {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 12px;
+}
+
+.np__lyrics {
+  flex: 1;
+  min-height: 80px;
+  overflow-y: auto;
+  text-align: center;
+  padding: 12px 8px;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 14%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 14%, #000 84%, transparent 100%);
+}
+.np__lyrics::-webkit-scrollbar { display: none; }
+.np__lyrics-spacer { height: 40%; }
+
+.np__line {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 12px;
+  color: rgba(255, 255, 255, 0.42);
+  font-size: clamp(15px, 1.45vw, 19px);
+  line-height: 1.5;
+  font-weight: var(--fw-medium);
+  transition: color var(--dur-base) ease, transform var(--dur-base) var(--ease-out);
+}
+.np__line.is-active {
+  color: #fff;
+  font-size: clamp(20px, 2.1vw, 28px);
+  font-weight: var(--fw-bold);
+  transform: scale(1.02);
+  text-shadow: 0 2px 20px rgba(0, 0, 0, 0.35);
+}
+.np__line-trans { font-size: 0.72em; opacity: 0.72; }
+
+.np__instrumental {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: clamp(17px, 1.6vw, 21px);
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.02em;
+}
+.np__instrumental-icon { font-size: 44px; opacity: 0.75; }
+
+.np__controls {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(10px, 1.6vh, 20px);
+  padding-bottom: 6px;
+}
+
+.np__error {
+  text-align: center;
+  font-size: 13px;
+  color: #ffb4b4;
+  background: rgba(0, 0, 0, 0.25);
+  padding: 7px 12px;
+  border-radius: var(--r-sm);
+}
+
+/* ---------- 进度条与音量条 ---------- */
+.np__progress {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.np__time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.58);
+  min-width: 42px;
+}
+.np__time:last-child { text-align: right; }
+
+.np__slider {
+  position: relative;
+  flex: 1;
+  height: 20px;
+  display: flex;
+  align-items: center;
+}
+.np__slider-track {
+  position: absolute;
+  left: 0; right: 0;
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.24);
+  overflow: hidden;
+  pointer-events: none;
+}
+.np__slider-fill {
+  height: 100%;
+  background: rgba(255, 255, 255, 0.9);
+  border-radius: var(--r-pill);
+}
+.np__slider input[type="range"] {
+  position: relative;
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
+}
+.np__slider input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+}
+.np__slider input[type="range"]::-moz-range-thumb {
+  width: 12px; height: 12px; border: none; border-radius: 50%; background: #fff;
+}
+.np__slider--volume { max-width: 260px; }
+
+.np__quality {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 30px;
+}
+/* 播放栏的音质胶囊在深色沉浸背景上改为浅色描边 */
+.np .quality-pill {
+  color: rgba(255, 255, 255, 0.88);
+  border-color: rgba(255, 255, 255, 0.32);
+  background: rgba(255, 255, 255, 0.1);
+}
+.np .quality-pill:hover { background: rgba(255, 255, 255, 0.18); }
+.np .u-menu {
+  color: var(--label);
+  background: var(--glass-pop);
+}
+.np__loading { font-size: 12px; color: rgba(255, 255, 255, 0.55); }
+
+/* ---------- 播放控制 ---------- */
+.np__transport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(16px, 3vw, 44px);
+}
+
+.np__icon-btn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.88);
+  cursor: pointer;
+  transition: background var(--dur-fast) ease, transform var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.np__icon-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); transform: scale(1.06); }
+.np__icon-btn:active:not(:disabled) { transform: scale(0.95); }
+.np__icon-btn:disabled { opacity: 0.35; cursor: default; }
+.np__icon-btn.is-active {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+.np__play {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border: none;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  cursor: pointer;
+  transition: background var(--dur-fast) ease, transform var(--dur-fast) ease;
+}
+.np__play:hover:not(:disabled) { background: rgba(255, 255, 255, 0.24); transform: scale(1.04); }
+.np__play:active:not(:disabled) { transform: scale(0.96); }
+.np__play:disabled { opacity: 0.4; cursor: default; }
+
+.np__volume {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.np__volume .np__icon-btn { width: 32px; height: 32px; }
+
+/* ---------- 底部工具栏 ---------- */
+.np__tools {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding-top: 4px;
+}
+.np__tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--r-pill);
+  corner-shape: var(--corner-shape);
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background var(--dur-fast) ease, transform var(--dur-fast) ease;
+}
+.np__tool:hover { background: rgba(255, 255, 255, 0.2); transform: translateY(-1px); }
+
+/* ---------- 窄窗口退化为单栏 ---------- */
+@media (max-width: 900px) {
+  .np__grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 16px;
+    padding: 44px 24px 20px;
+    overflow-y: auto;
+  }
+  .np__artwrap { width: min(100%, 34vh, 280px); }
+  .np__meta { width: min(100%, 34vh, 280px); }
+  .np__lyrics { min-height: 120px; }
+  .np__transport { gap: 18px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .np { animation: none; }
+  .np__bg { animation: none; transform: scale(1.12); }
+}

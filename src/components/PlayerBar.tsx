@@ -35,6 +35,7 @@ export function PlayerBar({ onToggleDesktopLyric }: { onToggleDesktopLyric: () =
   const queueOpen = useUi((st) => st.drawer === 'queue')
   const lyricOpen = useUi((st) => st.drawer === 'lyric')
   const toggleDrawer = useUi((st) => st.toggleDrawer)
+  const openNowPlaying = useUi((st) => st.openNowPlaying)
   const closeDrawer = useUi((st) => st.closeDrawer)
   const [likeBusy, setLikeBusy] = useState(false)
 
@@ -88,14 +89,14 @@ export function PlayerBar({ onToggleDesktopLyric }: { onToggleDesktopLyric: () =
               className="player__cover"
               src={songCoverUrl(song, 160)}
               alt=""
-              onClick={() => toggleDrawer('lyric')}
+              onClick={openNowPlaying}
               onError={(e) => { (e.target as HTMLImageElement).style.opacity = '0.2' }}
             />
             <div className="player__meta">
               <div
                 className="player__title u-ellipsis"
                 title={song.name}
-                onClick={() => toggleDrawer('lyric')}
+                onClick={openNowPlaying}
               >
                 {song.name}
               </div>

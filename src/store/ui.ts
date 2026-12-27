@@ -10,16 +10,24 @@ export type DrawerKind = null | 'queue' | 'lyric'
 
 interface UiState {
   drawer: DrawerKind
+  nowPlaying: boolean
   openDrawer: (d: Exclude<DrawerKind, null>) => void
   closeDrawer: () => void
   toggleDrawer: (d: Exclude<DrawerKind, null>) => void
+  openNowPlaying: () => void
+  closeNowPlaying: () => void
+  toggleNowPlaying: () => void
 }
 
 export const useUi = create<UiState>((set, get) => ({
   drawer: null,
+  nowPlaying: false,
   openDrawer: (d) => set({ drawer: d }),
   closeDrawer: () => set({ drawer: null }),
   toggleDrawer: (d) => set({ drawer: get().drawer === d ? null : d }),
+  openNowPlaying: () => set({ nowPlaying: true, drawer: null }),
+  closeNowPlaying: () => set({ nowPlaying: false }),
+  toggleNowPlaying: () => set({ nowPlaying: !get().nowPlaying, drawer: null }),
 }))
 
 export function useDrawer(kind: Exclude<DrawerKind, null>) {

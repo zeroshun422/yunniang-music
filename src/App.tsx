@@ -8,6 +8,7 @@ import { TitleBar } from '@/components/TitleBar'
 import { SongContextMenu } from '@/components/SongContextMenu'
 import { useUi } from '@/store/ui'
 import { LoginPage } from '@/pages/Login'
+import { NowPlaying } from '@/pages/NowPlaying'
 import { songCoverUrl } from '@/api/ncm'
 import { loadCoverPalette } from '@/utils/cover-palette'
 
@@ -92,6 +93,7 @@ export default function App() {
   }
 
   return (
+    <>
     <div className="app">
       <TitleBar />
 
@@ -113,5 +115,7 @@ export default function App() {
 
       <SongContextMenu />
     </div>
+    <NowPlaying />
+    </>
   )
 }
